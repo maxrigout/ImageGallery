@@ -6,7 +6,7 @@ export default defineConfig(({ mode }) => {
   const id = mode === 'production' && database.liveId ? database.liveId : database.localId;
   return {
     worker: {
-      name: 'imagegallery',
+      name: 'image-gallery',
       compatibilityDate: '2026-09-23',
       env: {
         DB: bindings.d1({ id, name: 'image-gallery' }),

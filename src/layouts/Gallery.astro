@@ -50,6 +50,7 @@ const state = JSON.stringify({ signedIn: !!user, folders, folderId: folder?.id ?
           <a
             class:list={['folder', { active: f.id === folder?.id }]}
             href={`/f/${f.id}`}
+            data-folder={f.id}
             style={`margin-left:${Math.min(f.depth, 6) * 14}px`}
             title={f.path}
             aria-current={f.id === folder?.id ? 'page' : undefined}

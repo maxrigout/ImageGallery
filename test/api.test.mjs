@@ -81,7 +81,6 @@ test('upload stores the exact file under a flat, 10 character id', async () => {
   const saved = await guest('GET', `/raw/${id}.png?download`);
   assert.match(saved.headers.get('content-disposition'), /^attachment; .*filename\*=UTF-8''my%20%22pic%22%20%C3%A9\.png$/);
   assert.equal((await guest('GET', `/i/${id}`)).status, 200);
-  assert.equal((await guest('GET', `/f/${folderId}`)).status, 200);
 });
 
 test('files that are not images are refused', async () => {
@@ -95,7 +94,7 @@ test('private images are hidden from guests and other users', async () => {
   const shown = await upload(admin, 'public', folderId);
   for (const as of [guest, member]) {
     for (const path of [`/raw/${hidden}.png`, `/thumb/${hidden}`, `/i/${hidden}`]) assert.equal((await as('GET', path)).status, 404, path);
-    assert.deepEqual(await listed(as, folderId), [shown]);
+    for (const path of [`/raw/${shown}.png`, `/thumb/${shown}`, `/i/${shown}`]) assert.equal((await as('GET', path)).status, 200, path);
   }
   assert.equal((await admin('GET', `/raw/${hidden}.png`)).status, 200);
   assert.equal((await admin('PATCH', `/api/images/${hidden}`, { visibility: 'public' })).status, 200);
@@ -107,15 +106,11 @@ test('a private folder hides public content at any depth', async () => {
   const sub = await folder(admin, 'sub', 'public', top);
   const id = await upload(admin, 'public', sub);
   assert.equal((await guest('GET', `/raw/${id}.png`)).status, 404);
-  assert.equal((await guest('GET', `/f/${sub}`)).status, 404);
-  assert.equal((await guest('GET', `/api/folders/${sub}/files`)).status, 404);
-  assert.ok(!(await guest('GET', '/api/folders')).data.some((f) => f.id === top || f.id === sub));
-  assert.ok(!(await guest('GET', `/api/images?q=sub-${tag}`)).data.images.length);
 
   await admin('PATCH', `/api/folders/${top}`, { visibility: 'public' });
   assert.equal((await guest('GET', `/raw/${id}.png`)).status, 200);
-  assert.deepEqual(await listed(guest, top), [id]);
-  const { files } = (await guest('GET', `/api/folders/${top}/files`)).data;
+  assert.deepEqual(await listed(admin, top), [id]);
+  const { files } = (await admin('GET', `/api/folders/${top}/files`)).data;
   assert.deepEqual(files.map((f) => f.dir), [[`sub-${tag}`]]);
 });
 
@@ -128,8 +123,40 @@ test('users cannot change what they do not own', async () => {
   assert.equal((await member('POST', `/api/images?name=a&visibility=public&folder=${folderId}`, PNG)).status, 404);
   const own = await folder(member, 'member', 'private');
   assert.deepEqual(await listed(member, own), []);
-  assert.equal(await listed(guest, own), null);
-  assert.deepEqual(await listed(admin, own), []);
+});
+
+test('the gallery is only for signed-in users, who see only what is theirs', async () => {
+  const mine = await folder(member, 'mine', 'public');
+  const theirs = await folder(admin, 'theirs', 'public');
+  const myImage = await upload(member, 'public', mine);
+  const theirImage = await upload(admin, 'public', theirs);
+  const myLoose = await upload(member, 'public');
+
+  for (const path of ['/', `/f/${mine}`, '/f/missing000']) {
+    const page = await guest('GET', path);
+    assert.equal(page.status, 302, path);
+    assert.equal(page.headers.get('location'), '/login', path);
+    assert.ok(!page.bytes.toString().includes(tag), path);
+  }
+  for (const path of ['/api/folders', '/api/images', `/api/images?folder=${mine}`, `/api/folders/${mine}/files`]) {
+    assert.equal((await guest('GET', path)).status, 401, path);
+  }
+  assert.equal((await guest('GET', '/login')).status, 200);
+  assert.equal((await member('GET', '/login')).headers.get('location'), '/');
+
+  for (const [as, own, other, ownImage, otherImage] of [[member, mine, theirs, myImage, theirImage], [admin, theirs, mine, theirImage, myImage]]) {
+    const folders = (await as('GET', '/api/folders')).data.map((f) => f.id);
+    assert.ok(folders.includes(own) && !folders.includes(other));
+    const found = (await as('GET', '/api/images')).data.images.map((i) => i.id);
+    assert.ok(found.includes(ownImage) && !found.includes(otherImage));
+    const home = (await as('GET', '/')).bytes.toString();
+    assert.ok(home.includes(own) && !home.includes(other) && !home.includes(otherImage));
+    assert.equal((await as('GET', `/f/${own}`)).status, 200);
+    assert.equal((await as('GET', `/f/${other}`)).status, 404);
+    assert.equal(await listed(as, other), null);
+    assert.equal((await as('GET', `/api/folders/${other}/files`)).status, 404);
+  }
+  assert.equal((await member('DELETE', `/api/images/${myLoose}`)).status, 200);
 });
 
 test('rename, move, search and delete', async () => {
@@ -142,8 +169,8 @@ test('rename, move, search and delete', async () => {
   const id = await upload(admin, 'public', one);
   const moved = await admin('PATCH', `/api/images/${id}`, { name: `100%_${tag}.png`, folderId: two });
   assert.equal(moved.data.folderId, two);
-  assert.deepEqual(await listed(guest, one), []);
-  const found = await guest('GET', `/api/images?q=${encodeURIComponent(`100%_${tag}`)}`);
+  assert.deepEqual(await listed(admin, one), []);
+  const found = await admin('GET', `/api/images?q=${encodeURIComponent(`100%_${tag}`)}`);
   assert.deepEqual(found.data.images.map((i) => i.id), [id]);
 
   const sub = await folder(admin, 'child', 'public', two);
@@ -152,7 +179,7 @@ test('rename, move, search and delete', async () => {
   assert.equal((await guest('GET', `/raw/${id}.png`)).status, 404);
   assert.equal((await admin('DELETE', `/api/folders/${two}`)).status, 200);
   assert.equal((await guest('GET', `/raw/${deep}.png`)).status, 404);
-  assert.equal((await guest('GET', `/f/${sub}`)).status, 404);
+  assert.equal((await admin('GET', `/f/${sub}`)).status, 404);
 });
 
 test('several images can be changed together, all or nothing', async () => {
@@ -170,28 +197,27 @@ test('several images can be changed together, all or nothing', async () => {
   assert.equal((await admin('PATCH', '/api/images', { ids })).status, 400);
   const own = await upload(member, 'public', foreign);
   assert.equal((await member('PATCH', '/api/images', { ids: [own], folderId: to })).status, 404);
-  assert.equal((await listed(guest, from)).length, 3);
+  assert.equal((await listed(admin, from)).length, 3);
 
   assert.equal((await admin('PATCH', '/api/images', { ids: two, folderId: to })).status, 200);
-  assert.deepEqual((await listed(guest, to)).sort(), [...two].sort());
+  assert.deepEqual((await listed(admin, to)).sort(), [...two].sort());
   assert.equal((await admin('PATCH', '/api/images', { ids: two, visibility: 'private' })).status, 200);
-  assert.deepEqual(await listed(guest, to), []);
-  assert.equal((await guest('GET', `/raw/${two[0]}.png`)).status, 404);
+    assert.equal((await guest('GET', `/raw/${two[0]}.png`)).status, 404);
   assert.equal((await listed(admin, to)).length, 2);
 
   assert.equal((await admin('DELETE', '/api/images', { ids: two })).status, 200);
   assert.deepEqual(await listed(admin, to), []);
-  assert.deepEqual(await listed(guest, from), [ids[2]]);
+  assert.deepEqual(await listed(admin, from), [ids[2]]);
 });
 
 test('paging returns every image once', async () => {
   const folderId = await folder(admin, 'many', 'public');
   const ids = [];
   for (let i = 0; i < 5; i++) ids.push(...(await Promise.all(Array.from({ length: 10 }, () => upload(admin, 'public', folderId)))));
-  const first = (await guest('GET', `/api/images?folder=${folderId}`)).data;
+  const first = (await admin('GET', `/api/images?folder=${folderId}`)).data;
   assert.equal(first.total, 50);
   assert.equal(first.images.length, 48);
-  const second = (await guest('GET', `/api/images?folder=${folderId}&cursor=${first.nextCursor}`)).data;
+  const second = (await admin('GET', `/api/images?folder=${folderId}&cursor=${first.nextCursor}`)).data;
   assert.equal(second.nextCursor, null);
   assert.deepEqual([...first.images, ...second.images].map((i) => i.id).sort(), ids.sort());
 });
@@ -201,7 +227,7 @@ test('images can be sorted, and arranged by hand', async () => {
   const names = ['b2.png', 'B10.png', 'a.png', 'c.png'];
   const ids = {};
   for (const name of names) ids[name] = await upload(admin, 'public', folderId, name);
-  const order = (extra = '') => guest('GET', `/api/images?folder=${folderId}${extra}`).then(({ data }) => data.images.map((i) => i.name));
+  const order = (extra = '') => admin('GET', `/api/images?folder=${folderId}${extra}`).then(({ data }) => data.images.map((i) => i.name));
   const arrange = (body, as = admin) => as('PUT', `/api/folders/${folderId}/order`, body);
   assert.deepEqual(await order('&sort=name'), ['a.png', 'b2.png', 'B10.png', 'c.png']);
   assert.deepEqual(await order('&sort=name-desc'), ['c.png', 'B10.png', 'b2.png', 'a.png']);
@@ -234,7 +260,7 @@ test('every sort pages through all images once, also after arranging', async () 
   const folderId = await folder(admin, 'pages', 'public');
   const ids = [];
   for (let i = 0; i < 5; i++) ids.push(...(await Promise.all(Array.from({ length: 10 }, (_, n) => upload(admin, 'public', folderId, `n${n}.png`)))));
-  const page = (sort, cursor = '') => guest('GET', `/api/images?${new URLSearchParams({ folder: folderId, sort, cursor })}`).then(({ data }) => data);
+  const page = (sort, cursor = '') => admin('GET', `/api/images?${new URLSearchParams({ folder: folderId, sort, cursor })}`).then(({ data }) => data);
   for (const sort of ['custom', 'newest', 'oldest', 'name', 'name-desc', 'largest', 'smallest']) {
     const first = await page(sort);
     const second = await page(sort, first.nextCursor);

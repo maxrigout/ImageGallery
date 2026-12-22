@@ -5,10 +5,12 @@ import { shortId } from '../../../lib/id';
 import { MAX_UPLOAD_BYTES, sniffImage } from '../../../lib/images';
 import { parseSort } from '../../../lib/sort';
 
-export const GET = route(async ({ locals, url }) => {
-  const folders = await listFolders(locals.user);
+export const GET = route(async (ctx) => {
+  const user = requireUser(ctx);
+  const { url } = ctx;
+  const folders = await listFolders(user);
   const folderId = url.searchParams.get('folder');
-  return json(await listImages(locals.user, folders, {
+  return json(await listImages(user, folders, {
     folderId,
     sort: parseSort(url.searchParams.get('sort'), !!folderId),
     search: url.searchParams.get('q') ?? '',

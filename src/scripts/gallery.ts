@@ -7,7 +7,6 @@ import { ACCEPT, uploadAll } from './upload';
 import { downloadFolder, downloadZipOf } from './zip';
 
 interface State {
-  signedIn: boolean;
   folders: FolderInfo[];
   folderId: string | null;
   sort: Sort;
@@ -29,8 +28,8 @@ const selected = new Set<string>();
 let lastPicked: string | null = null;
 
 const VISIBILITY: [string, string][] = [
-  ['private', 'Private: hidden from visitors'],
-  ['public', 'Public: anyone'],
+  ['private', 'Private: only you and admins'],
+  ['public', 'Public: anyone with the link'],
 ];
 const folderOptions = (): [string, string][] => [
   ['', 'No folder'],
@@ -50,7 +49,7 @@ function card(image: ImageInfo) {
     el('div', { className: 'caption', textContent: image.name, title: image.name }),
     el('div', {
       className: 'subcaption',
-      textContent: `${state.signedIn && !image.isPublic ? '🔒 ' : ''}${folderPath(image.folderId) ?? 'No folder'}`,
+      textContent: `${!image.isPublic ? '🔒 ' : ''}${folderPath(image.folderId) ?? 'No folder'}`,
     }),
   );
   link.dataset.id = image.id;
@@ -119,7 +118,7 @@ function renderSelection() {
   $<HTMLButtonElement>('select-download').disabled = !chosen.length;
   for (const id of ['select-edit', 'select-delete']) {
     const button = $<HTMLButtonElement>(id);
-    if (button) button.disabled = !chosen.length || !chosen.every((image) => image.canManage);
+    button.disabled = !chosen.length || !chosen.every((image) => image.canManage);
   }
 }
 
@@ -135,9 +134,7 @@ function render() {
   $('empty').hidden = total > 0;
   $('empty').textContent = query
     ? 'No images match your filter.'
-    : state.signedIn
-      ? 'No images yet. Click Upload or drop files anywhere on this page.'
-      : 'No public images yet.';
+    : 'No images yet. Click Upload or drop files anywhere on this page.';
   // Forget images that are no longer listed, so an action never touches something out of sight.
   const listed = new Set(images.map((image) => image.id));
   for (const id of selected) if (!listed.has(id)) selected.delete(id);
@@ -175,7 +172,7 @@ $<HTMLInputElement>('filter').oninput = (event) => {
 // The Workers types clash with HTMLSelectElement, so $<HTMLSelectElement> does not compile.
 const sortSelect = $('sort') as unknown as HTMLSelectElement;
 
-/** Changes how this viewer sees the images. The choice is kept in the address, so a reload keeps it. */
+/** Changes how the images are shown now. The choice is kept in the address, so a reload keeps it. */
 function setSort(value: Sort) {
   sort = value;
   sortSelect.value = value;
@@ -194,7 +191,7 @@ $('save-order')?.addEventListener('click', () => {
     submit: 'Save order',
     body: [
       el('p', {
-        textContent: `Everyone who opens "${folder!.name}" will see its images in this order. It replaces the current custom order, also for images in subfolders.`,
+        textContent: `"${folder!.name}" will open in this order from now on. It replaces the current custom order, also for images in subfolders.`,
       }),
     ],
     action: async () => {
@@ -236,7 +233,7 @@ function showImage() {
     folderPath(image.folderId),
     image.width && image.height && `${image.width} × ${image.height}`,
     formatBytes(image.size),
-    state.signedIn && (image.isPublic ? 'Public' : image.visibility === 'public' ? 'Private (its folder is private)' : 'Private'),
+    image.isPublic ? 'Public' : image.visibility === 'public' ? 'Private (its folder is private)' : 'Private',
   ].filter(Boolean).join(' · ');
   $<HTMLAnchorElement>('open-raw').href = rawUrl(image);
   $<HTMLAnchorElement>('download-image').href = `${rawUrl(image)}?download`;
@@ -367,7 +364,7 @@ $('select-download').onclick = async () => {
   renderSelection();
 };
 
-$('select-edit')?.addEventListener('click', () => {
+$('select-edit').addEventListener('click', () => {
   const chosen = selectedImages();
   const keep: [string, string] = ['keep', 'Leave as is'];
   formDialog({
@@ -386,7 +383,7 @@ $('select-edit')?.addEventListener('click', () => {
   });
 });
 
-$('select-delete')?.addEventListener('click', () => {
+$('select-delete').addEventListener('click', () => {
   const chosen = selectedImages();
   formDialog({
     title: `Delete ${countOf(chosen.length)}`,
@@ -528,7 +525,7 @@ $('download-folder')?.addEventListener('click', async (event) => {
   button.disabled = false;
 });
 
-$('new-folder')?.addEventListener('click', () => {
+$('new-folder').addEventListener('click', () => {
   formDialog({
     title: 'New folder',
     submit: 'Create',
@@ -603,30 +600,28 @@ function openUpload(files?: FileList) {
   });
 }
 
-if (state.signedIn) {
-  $('upload').onclick = () => openUpload();
-  addEventListener('dragover', (event) => {
-    event.preventDefault();
-    if (!dragged.length) return;
+$('upload').onclick = () => openUpload();
+addEventListener('dragover', (event) => {
+  event.preventDefault();
+  if (!dragged.length) return;
+  const over = dropTarget(event);
+  markDrop(over?.node ?? null);
+  markPlace(over ? null : placeAt(event));
+  event.dataTransfer!.dropEffect = over || place ? 'move' : 'none';
+});
+addEventListener('drop', (event) => {
+  event.preventDefault();
+  if (dragged.length) {
     const over = dropTarget(event);
-    markDrop(over?.node ?? null);
-    markPlace(over ? null : placeAt(event));
-    event.dataTransfer!.dropEffect = over || place ? 'move' : 'none';
-  });
-  addEventListener('drop', (event) => {
-    event.preventDefault();
-    if (dragged.length) {
-      const over = dropTarget(event);
-      const moving = dragged;
-      const next = place;
-      endDrag();
-      if (over) moveTo(over.target, moving);
-      else if (next) arrange(moving, next);
-      return;
-    }
-    const files = event.dataTransfer?.files;
-    if (files?.length && !document.querySelector('dialog[open]')) openUpload(files);
-  });
-}
+    const moving = dragged;
+    const next = place;
+    endDrag();
+    if (over) moveTo(over.target, moving);
+    else if (next) arrange(moving, next);
+    return;
+  }
+  const files = event.dataTransfer?.files;
+  if (files?.length && !document.querySelector('dialog[open]')) openUpload(files);
+});
 
 render();

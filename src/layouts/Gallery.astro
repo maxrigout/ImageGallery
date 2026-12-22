@@ -1,22 +1,23 @@
 ---
 import Base from './Base.astro';
 import ThemePicker from '../components/ThemePicker.astro';
+import type { User } from '../lib/auth';
 import { listImages } from '../lib/gallery';
 import { parseSort, SORTS } from '../lib/sort';
 import type { FolderInfo } from '../lib/types';
 
 interface Props {
+  user: User;
   folders: FolderInfo[];
   folder?: FolderInfo;
 }
-const { folders, folder } = Astro.props;
-const user = Astro.locals.user;
+const { user, folders, folder } = Astro.props;
 const sort = parseSort(Astro.url.searchParams.get('sort'), !!folder);
 const page = await listImages(user, folders, { folderId: folder?.id, sort });
 const allCount = folder ? (await listImages(user, folders, { limit: 1 })).total : page.total;
 
 // "<" is escaped so a name cannot close the script tag.
-const state = JSON.stringify({ signedIn: !!user, folders, folderId: folder?.id ?? null, sort, page }).replace(/</g, '\\u003c');
+const state = JSON.stringify({ folders, folderId: folder?.id ?? null, sort, page }).replace(/</g, '\\u003c');
 ---
 <Base title={folder ? `${folder.name} · Image Gallery` : 'Image Gallery'}>
   <header>
@@ -28,15 +29,9 @@ const state = JSON.stringify({ signedIn: !!user, folders, folderId: folder?.id ?
     </div>
     <div class="actions">
       <ThemePicker />
-      {user ? (
-        <>
-          <a class="btn" href="/admin">⚙️ Admin</a>
-          <button type="button" id="new-folder">+ Folder</button>
-          <button type="button" class="primary" id="upload">⬆ Upload</button>
-        </>
-      ) : (
-        <a class="btn" href="/login">Sign in</a>
-      )}
+      <a class="btn" href="/admin">⚙️ Admin</a>
+      <button type="button" id="new-folder">+ Folder</button>
+      <button type="button" class="primary" id="upload">⬆ Upload</button>
       <input id="filter" type="search" placeholder="Filter by filename or folder..." aria-label="Filter images" />
     </div>
   </header>
@@ -57,7 +52,7 @@ const state = JSON.stringify({ signedIn: !!user, folders, folderId: folder?.id ?
             title={f.path}
             aria-current={f.id === folder?.id ? 'page' : undefined}
           >
-            <span class="folder-name">{user && !f.isPublic && <span title="Private">🔒 </span>}{f.name}</span>
+            <span class="folder-name">{!f.isPublic && <span title="Private">🔒 </span>}{f.name}</span>
             <span class="folder-count" data-count={f.id}>{f.count}</span>
           </a>
         ))}
@@ -68,7 +63,7 @@ const state = JSON.stringify({ signedIn: !!user, folders, folderId: folder?.id ?
       {folder && (
         <div class="folder-bar">
           <h1>{folder.name}</h1>
-          {user && <span class:list={['pill', { public: folder.isPublic }]}>{folder.isPublic ? 'Public' : 'Private'}</span>}
+          <span class:list={['pill', { public: folder.isPublic }]}>{folder.isPublic ? 'Public' : 'Private'}</span>
           <button type="button" id="download-folder">⬇ Download ZIP</button>
           {folder.canManage && (
             <>
@@ -84,12 +79,8 @@ const state = JSON.stringify({ signedIn: !!user, folders, folderId: folder?.id ?
           <strong id="select-count" aria-live="polite"></strong>
           <button type="button" id="select-all">Select all shown</button>
           <button type="button" id="select-download">⬇ Download selected</button>
-          {user && (
-            <>
-              <button type="button" id="select-edit">✏️ Move or change visibility</button>
-              <button type="button" class="danger" id="select-delete">🗑 Delete selected</button>
-            </>
-          )}
+          <button type="button" id="select-edit">✏️ Move or change visibility</button>
+          <button type="button" class="danger" id="select-delete">🗑 Delete selected</button>
           <button type="button" id="select-done">Done</button>
         </div>
         <div class="actions sort-tools" id="sort-tools" hidden>

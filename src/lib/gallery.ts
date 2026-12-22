@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import type { User } from './auth';
 import { HttpError } from './http';
 import { extensionFor } from './images';
+import { defaultSort, isSort, type Sort } from './sort';
 import type { FolderInfo, ImageInfo, ImagePage, Visibility } from './types';
 
 const PAGE_SIZE = 48;
@@ -27,6 +28,8 @@ export interface ImageRow {
   has_thumb: number;
   visibility: Visibility;
   created_at: number;
+  /** Place in the custom order; null until the image is moved by hand. */
+  position: number | null;
 }
 
 export const canManage = (user: User | null, ownerId: string) =>
@@ -118,14 +121,19 @@ export function toImageInfo(row: ImageRow, user: User | null, folderIsPublic: bo
 export interface ImageQuery {
   folderId?: string | null;
   search?: string;
+  sort?: Sort;
   cursor?: string | null;
   limit?: number;
 }
 
-/** Newest first. A folder includes the images of its subfolders. */
-export async function listImages(user: User | null, folders: FolderInfo[], query: ImageQuery): Promise<ImagePage> {
-  const publicIds = new Set(folders.filter((f) => f.isPublic).map((f) => f.id));
-  const where = visibleWhere(user, [...publicIds]);
+interface Where {
+  sql: string;
+  params: unknown[];
+}
+
+/** SQL condition (on images `i`) for a query. A folder includes the images of its subfolders. */
+function queryWhere(user: User | null, folders: FolderInfo[], query: ImageQuery): Where {
+  const where = visibleWhere(user, folders.filter((f) => f.isPublic).map((f) => f.id));
   let sql = where.sql;
   const params = [...where.params];
 
@@ -141,28 +149,138 @@ export async function listImages(user: User | null, folders: FolderInfo[], query
     sql += ' AND (instr(lower(i.name), ?) > 0 OR i.folder_id IN (SELECT value FROM json_each(?)))';
     params.push(search, JSON.stringify(matching));
   }
+  return { sql, params };
+}
 
-  const total = await env.DB.prepare(`SELECT count(*) AS n FROM images i WHERE ${sql}`).bind(...params).first<number>('n');
+const position = (row: ImageRow) => row.position ?? row.created_at;
 
-  if (query.cursor) {
-    const [createdAt, id] = query.cursor.split('_');
-    if (!/^\d+$/.test(createdAt) || !id) throw new HttpError(400, 'Invalid cursor');
-    sql += ' AND (i.created_at, i.id) < (?, ?)';
-    params.push(Number(createdAt), id);
+/** Sorts that the database can do. `key` must give the same value as `sql`. */
+const SORT_KEYS: Record<Exclude<Sort, 'name' | 'name-desc'>, { sql: string; key: (row: ImageRow) => number; order: 'ASC' | 'DESC' }> = {
+  custom: { sql: 'ifnull(i.position, i.created_at)', key: position, order: 'DESC' },
+  newest: { sql: 'i.created_at', key: (row) => row.created_at, order: 'DESC' },
+  oldest: { sql: 'i.created_at', key: (row) => row.created_at, order: 'ASC' },
+  largest: { sql: 'i.size', key: (row) => row.size, order: 'DESC' },
+  smallest: { sql: 'i.size', key: (row) => row.size, order: 'ASC' },
+};
+
+/** Pads numbers, so "image 2" comes before "image 10", and puts accented letters next to plain ones. */
+const nameKey = (name: string) => name.normalize('NFD').toLowerCase().replace(/\d+/g, (digits) => digits.padStart(12, '0'));
+
+const makeCursor = (key: string | number, id: string) => `${key}_${id}`;
+
+function parseCursor(cursor: string): { key: string; id: string } {
+  const at = cursor.lastIndexOf('_');
+  if (at < 1 || at === cursor.length - 1) throw new HttpError(400, 'Invalid cursor');
+  return { key: cursor.slice(0, at), id: cursor.slice(at + 1) };
+}
+
+/** Loads one page of matching images in order. Images with equal keys are ordered by id. */
+async function sortedImages(where: Where, sort: Sort, cursor: string | null | undefined, limit: number) {
+  const after = cursor ? parseCursor(cursor) : null;
+  let rows: ImageRow[];
+  let keyOf: (row: ImageRow) => string | number;
+
+  if (sort === 'name' || sort === 'name-desc') {
+    // SQLite cannot sort names the way people expect, so sort just the names here and then load the page.
+    keyOf = (row) => nameKey(row.name);
+    const { results } = await env.DB.prepare(`SELECT i.id, i.name FROM images i WHERE ${where.sql}`)
+      .bind(...where.params).all<{ id: string; name: string }>();
+    const direction = sort === 'name' ? 1 : -1;
+    const compare = (a: { key: string; id: string }, b: { key: string; id: string }) =>
+      direction * (a.key < b.key ? -1 : a.key > b.key ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const ids = results
+      .map((row) => ({ id: row.id, key: nameKey(row.name) }))
+      .filter((entry) => !after || compare(entry, after) > 0)
+      .sort(compare)
+      .slice(0, limit + 1)
+      .map((entry) => entry.id);
+    const page = await env.DB.prepare('SELECT * FROM images WHERE id IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(ids)).all<ImageRow>();
+    const byId = new Map(page.results.map((row) => [row.id, row]));
+    rows = ids.flatMap((id) => byId.get(id) ?? []);
+  } else {
+    const { sql: column, key, order } = SORT_KEYS[sort];
+    keyOf = key;
+    let { sql } = where;
+    const params = [...where.params];
+    if (after) {
+      if (!Number.isFinite(Number(after.key))) throw new HttpError(400, 'Invalid cursor');
+      sql += ` AND (${column}, i.id) ${order === 'DESC' ? '<' : '>'} (?, ?)`;
+      params.push(Number(after.key), after.id);
+    }
+    const { results } = await env.DB.prepare(
+      `SELECT i.* FROM images i WHERE ${sql} ORDER BY ${column} ${order}, i.id ${order} LIMIT ?`,
+    ).bind(...params, limit + 1).all<ImageRow>();
+    rows = results;
   }
 
-  const limit = query.limit ?? PAGE_SIZE;
-  const { results } = await env.DB.prepare(
-    `SELECT i.* FROM images i WHERE ${sql} ORDER BY i.created_at DESC, i.id DESC LIMIT ?`,
-  ).bind(...params, limit + 1).all<ImageRow>();
-
-  const rows = results.slice(0, limit);
+  const more = rows.length > limit;
+  rows = rows.slice(0, limit);
   const last = rows.at(-1);
+  return { rows, nextCursor: more && last ? makeCursor(keyOf(last), last.id) : null };
+}
+
+export async function listImages(user: User | null, folders: FolderInfo[], query: ImageQuery): Promise<ImagePage> {
+  const where = queryWhere(user, folders, query);
+  const total = await env.DB.prepare(`SELECT count(*) AS n FROM images i WHERE ${where.sql}`).bind(...where.params).first<number>('n');
+  const sort = query.sort ?? defaultSort(!!query.folderId);
+  const { rows, nextCursor } = await sortedImages(where, sort, query.cursor, query.limit ?? PAGE_SIZE);
+  const publicIds = new Set(folders.filter((f) => f.isPublic).map((f) => f.id));
   return {
     images: rows.map((row) => toImageInfo(row, user, !row.folder_id || publicIds.has(row.folder_id))),
-    nextCursor: results.length > limit && last ? `${last.created_at}_${last.id}` : null,
+    nextCursor,
     total: total ?? 0,
   };
+}
+
+// Positions are rounded to this many per millisecond, which a REAL stores exactly.
+const POSITIONS_PER_MS = 100;
+const DEFAULT_GAP = 1000;
+
+/** Changes a folder's custom order; see the order route. Returns the cursor after the image `change.last`. */
+export async function arrangeFolder(user: User, folderId: string, change: Record<string, unknown>): Promise<string | null> {
+  await requireManagedFolder(user, folderId);
+  const where = queryWhere(user, await listFolders(user), { folderId });
+  if (change.sort !== undefined && !isSort(change.sort)) throw new HttpError(400, 'Unknown sort order');
+  let { rows } = await sortedImages(where, change.sort ?? 'custom', null, 100_000);
+  const positions = new Map<string, number>();
+  const set = (row: ImageRow, value: number) => positions.set(row.id, Math.round(value * POSITIONS_PER_MS) / POSITIONS_PER_MS);
+
+  let fits = false;
+  if (change.sort === undefined) {
+    const ids = new Set((await requireManagedImages(user, change.ids)).map((image) => image.id));
+    const moving = rows.filter((row) => ids.has(row.id));
+    const rest = rows.filter((row) => !ids.has(row.id));
+    const target = rest.findIndex((row) => row.id === change.target);
+    if (moving.length !== ids.size || target < 0) throw new HttpError(404, 'Some of these images are no longer in this folder. Reload the page and try again.');
+    if (change.side !== 'before' && change.side !== 'after') throw new HttpError(400, 'Side must be before or after');
+    const at = change.side === 'after' ? target + 1 : target;
+    rows = [...rest.slice(0, at), ...moving, ...rest.slice(at)];
+
+    // Usually only the moved images change: they are spread between their new neighbours.
+    const above = rest[at - 1] && position(rest[at - 1]);
+    const below = rest[at] && position(rest[at]);
+    const gap = above === undefined || below === undefined ? DEFAULT_GAP : (above - below) / (moving.length + 1);
+    const top = above ?? below + gap * (moving.length + 1);
+    fits = gap >= 5 / POSITIONS_PER_MS;
+    if (fits) moving.forEach((row, i) => set(row, top - gap * (i + 1)));
+  }
+  if (!fits && rows.length) {
+    // No room left there, or a whole new order: space all images evenly.
+    const values = rows.map(position);
+    const top = values.reduce((a, b) => Math.max(a, b));
+    const bottom = values.reduce((a, b) => Math.min(a, b));
+    const gap = Math.max(DEFAULT_GAP, (top - bottom) / rows.length);
+    rows.forEach((row, i) => set(row, top - gap * i));
+  }
+
+  await env.DB.prepare(
+    `UPDATE images SET position = c.position
+     FROM (SELECT json_extract(value, '$[0]') AS id, json_extract(value, '$[1]') AS position FROM json_each(?)) AS c
+     WHERE images.id = c.id`,
+  ).bind(JSON.stringify([...positions])).run();
+  const last = rows.find((row) => row.id === change.last);
+  return last ? makeCursor(positions.get(last.id) ?? position(last), last.id) : null;
 }
 
 /** Loads one image if the viewer may see it. Hidden and missing images look the same. */

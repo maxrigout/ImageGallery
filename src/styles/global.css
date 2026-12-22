@@ -154,8 +154,11 @@ main { min-width: 0; padding: 20px; }
 .folder-bar h1 { overflow-wrap: anywhere; }
 
 /* Selecting several images */
-.select-bar { position: sticky; top: 61px; z-index: 10; margin: -8px -8px 8px; padding: 8px; background: var(--bg); }
+.select-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; position: sticky; top: 61px; z-index: 10; margin: -8px -8px 8px; padding: 8px; background: var(--bg); }
 .select-bar:not(:has(> :not([hidden]))) { display: none; }
+.sort-tools { margin-left: auto; }
+.sort-tools label { display: flex; gap: 8px; align-items: center; }
+.sort-tools select { width: auto; padding: 6px 10px; font-size: 0.82rem; }
 .check {
   position: absolute;
   top: 8px;
@@ -190,6 +193,9 @@ main { min-width: 0; padding: 20px; }
 }
 .card:hover { transform: translateY(-2px); border-color: var(--accent); background: var(--hover); }
 /* Square tiles show the whole image, whatever its shape; small images are not enlarged. */
+/* Where a dragged image will land */
+.card.insert-before { box-shadow: -8px 0 0 -2px var(--accent); }
+.card.insert-after { box-shadow: 8px 0 0 -2px var(--accent); }
 .thumb { aspect-ratio: 1; padding: 8px; background: var(--well); }
 .thumb img { display: block; width: 100%; height: 100%; object-fit: scale-down; }
 .caption, .subcaption { padding: 10px 12px 4px; overflow: hidden; font-size: 0.85rem; text-overflow: ellipsis; white-space: nowrap; }

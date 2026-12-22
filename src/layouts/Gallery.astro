@@ -2,6 +2,7 @@
 import Base from './Base.astro';
 import ThemePicker from '../components/ThemePicker.astro';
 import { listImages } from '../lib/gallery';
+import { parseSort, SORTS } from '../lib/sort';
 import type { FolderInfo } from '../lib/types';
 
 interface Props {
@@ -10,11 +11,12 @@ interface Props {
 }
 const { folders, folder } = Astro.props;
 const user = Astro.locals.user;
-const page = await listImages(user, folders, { folderId: folder?.id });
+const sort = parseSort(Astro.url.searchParams.get('sort'), !!folder);
+const page = await listImages(user, folders, { folderId: folder?.id, sort });
 const allCount = folder ? (await listImages(user, folders, { limit: 1 })).total : page.total;
 
 // "<" is escaped so a name cannot close the script tag.
-const state = JSON.stringify({ signedIn: !!user, folders, folderId: folder?.id ?? null, page }).replace(/</g, '\\u003c');
+const state = JSON.stringify({ signedIn: !!user, folders, folderId: folder?.id ?? null, sort, page }).replace(/</g, '\\u003c');
 ---
 <Base title={folder ? `${folder.name} · Image Gallery` : 'Image Gallery'}>
   <header>
@@ -89,6 +91,17 @@ const state = JSON.stringify({ signedIn: !!user, folders, folderId: folder?.id ?
             </>
           )}
           <button type="button" id="select-done">Done</button>
+        </div>
+        <div class="actions sort-tools" id="sort-tools" hidden>
+          {folder?.canManage && <button type="button" id="save-order" hidden>Save as custom order</button>}
+          <label>
+            Sort
+            <select id="sort" autocomplete="off">
+              {Object.entries(SORTS)
+                .filter(([value]) => folder || value !== 'custom')
+                .map(([value, label]) => <option value={value} selected={value === sort}>{label}</option>)}
+            </select>
+          </label>
         </div>
       </div>
       <div class="grid" id="grid"></div>

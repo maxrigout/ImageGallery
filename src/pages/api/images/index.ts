@@ -3,11 +3,14 @@ import { deleteFiles, listFolders, listImages, originalKey, requireManagedFolder
 import { HttpError, json, parseFolderId, parseName, parseVisibility, readJson, requireUser, route } from '../../../lib/http';
 import { shortId } from '../../../lib/id';
 import { MAX_UPLOAD_BYTES, sniffImage } from '../../../lib/images';
+import { parseSort } from '../../../lib/sort';
 
 export const GET = route(async ({ locals, url }) => {
   const folders = await listFolders(locals.user);
+  const folderId = url.searchParams.get('folder');
   return json(await listImages(locals.user, folders, {
-    folderId: url.searchParams.get('folder'),
+    folderId,
+    sort: parseSort(url.searchParams.get('sort'), !!folderId),
     search: url.searchParams.get('q') ?? '',
     cursor: url.searchParams.get('cursor'),
   }));

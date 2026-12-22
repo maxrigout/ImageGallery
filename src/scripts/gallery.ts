@@ -1,5 +1,6 @@
 import { formatBytes } from '../lib/format';
 import type { FolderInfo, ImageInfo, ImagePage } from '../lib/types';
+import { openEditor } from './editor';
 import { api, el, field, formDialog, select, toast } from './ui';
 import { ACCEPT, uploadAll } from './upload';
 import { downloadFolder, downloadZipOf } from './zip';
@@ -201,7 +202,7 @@ function showImage() {
   ].filter(Boolean).join(' · ');
   $<HTMLAnchorElement>('open-raw').href = rawUrl(image);
   $<HTMLAnchorElement>('download-image').href = `${rawUrl(image)}?download`;
-  $('edit-image').hidden = $('delete-image').hidden = !image.canManage;
+  $('edit-picture').hidden = $('edit-image').hidden = $('delete-image').hidden = !image.canManage;
   $<HTMLButtonElement>('prev-image').disabled = index === 0;
   $<HTMLButtonElement>('next-image').disabled = index === images.length - 1;
 }
@@ -237,6 +238,28 @@ $('copy-link').onclick = async () => {
     toast(image.isPublic ? 'Link copied' : 'Link copied. The image is private, so visitors cannot open it.', 'success');
   } catch {
     toast('Could not copy the link', 'error');
+  }
+};
+
+$('edit-picture').onclick = async () => {
+  const image = images[index];
+  const button = $<HTMLButtonElement>('edit-picture');
+  button.disabled = true;
+  try {
+    await openEditor(image, rawUrl(image), async (file) => {
+      // The copy goes next to the original, and is just as private.
+      const target = state.folders.find((f) => f.id === image.folderId && f.canManage);
+      if (!(await uploadAll([file], target?.id ?? '', image.visibility))) throw new Error('The new image could not be saved');
+      $('all-count').textContent = String(Number($('all-count').textContent) + 1);
+      toast(`Saved "${file.name}" (${formatBytes(file.size)})`, 'success');
+      await load(null);
+      refreshCounts().catch(console.error);
+    });
+    lightbox.close();
+  } catch (error) {
+    toast((error as Error).message, 'error');
+  } finally {
+    button.disabled = false;
   }
 };
 

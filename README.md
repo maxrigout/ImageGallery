@@ -74,10 +74,11 @@ The role is `admin` unless you say otherwise. Admins manage everything. Users ma
 - **Private wins.** An image is visible to visitors only if it and every folder above it are public. Hidden items answer 404, as if they did not exist. New folders and uploads are set to public unless you choose otherwise.
 - **Several images at once:** click **Select** above the images, then pick them. Shift-click picks a range.
 - **Moving images:** drag an image onto a folder in the sidebar. Dragging a selected image moves the whole selection.
+- **Editing pictures:** open an image and click **Edit picture** to crop it, resize it or save it as JPG, PNG or WebP. The result is a new image; the original is kept.
 - **IDs** are 10 random letters and digits, so links never reveal folders and survive renames and moves.
 - **File types:** JPEG, PNG, GIF, WebP and AVIF, 50 MB each at most. SVG is refused because it can contain scripts.
 - **Color scheme:** green or purple, picked in the header and remembered per browser.
-- **In the browser:** thumbnails and folder ZIPs are made by the visitor's browser, which keeps the Worker within its CPU limits.
+- **In the browser:** thumbnails, edited pictures and folder ZIPs are made by the visitor's browser, which keeps the Worker within its CPU limits.
 - **Metadata:** originals are stored unchanged, so a photo's location data stays in the file you share.
 
 ## Tests

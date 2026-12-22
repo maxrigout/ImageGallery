@@ -155,6 +155,35 @@ test('rename, move, search and delete', async () => {
   assert.equal((await guest('GET', `/f/${sub}`)).status, 404);
 });
 
+test('several images can be changed together, all or nothing', async () => {
+  const from = await folder(admin, 'from', 'public');
+  const to = await folder(admin, 'to', 'public');
+  const foreign = await folder(member, 'foreign', 'private');
+  const ids = [await upload(admin, 'public', from), await upload(admin, 'public', from), await upload(admin, 'public', from)];
+  const two = ids.slice(0, 2);
+
+  assert.equal((await guest('DELETE', '/api/images', { ids })).status, 401);
+  assert.equal((await member('DELETE', '/api/images', { ids })).status, 404);
+  assert.equal((await member('PATCH', '/api/images', { ids, visibility: 'private' })).status, 404);
+  assert.equal((await admin('DELETE', '/api/images', { ids: [...ids, 'missing000'] })).status, 404);
+  for (const bad of [[], 'x', [1], undefined]) assert.equal((await admin('DELETE', '/api/images', { ids: bad })).status, 400);
+  assert.equal((await admin('PATCH', '/api/images', { ids })).status, 400);
+  const own = await upload(member, 'public', foreign);
+  assert.equal((await member('PATCH', '/api/images', { ids: [own], folderId: to })).status, 404);
+  assert.equal((await listed(guest, from)).length, 3);
+
+  assert.equal((await admin('PATCH', '/api/images', { ids: two, folderId: to })).status, 200);
+  assert.deepEqual((await listed(guest, to)).sort(), [...two].sort());
+  assert.equal((await admin('PATCH', '/api/images', { ids: two, visibility: 'private' })).status, 200);
+  assert.deepEqual(await listed(guest, to), []);
+  assert.equal((await guest('GET', `/raw/${two[0]}.png`)).status, 404);
+  assert.equal((await listed(admin, to)).length, 2);
+
+  assert.equal((await admin('DELETE', '/api/images', { ids: two })).status, 200);
+  assert.deepEqual(await listed(admin, to), []);
+  assert.deepEqual(await listed(guest, from), [ids[2]]);
+});
+
 test('paging returns every image once', async () => {
   const folderId = await folder(admin, 'many', 'public');
   const ids = [];

@@ -75,6 +75,21 @@ const state = JSON.stringify({ signedIn: !!user, folders, folderId: folder?.id ?
           )}
         </div>
       )}
+      <div class="select-bar">
+        <button type="button" id="select-start" hidden>☑ Select</button>
+        <div class="actions" id="select-tools" role="group" aria-label="Selected images" hidden>
+          <strong id="select-count" aria-live="polite"></strong>
+          <button type="button" id="select-all">Select all shown</button>
+          <button type="button" id="select-download">⬇ Download selected</button>
+          {user && (
+            <>
+              <button type="button" id="select-edit">✏️ Move or change visibility</button>
+              <button type="button" class="danger" id="select-delete">🗑 Delete selected</button>
+            </>
+          )}
+          <button type="button" id="select-done">Done</button>
+        </div>
+      </div>
       <div class="grid" id="grid"></div>
       <p class="empty" id="empty" hidden></p>
       <div class="pager">

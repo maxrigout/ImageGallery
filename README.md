@@ -71,7 +71,8 @@ The role is `admin` unless you say otherwise. Admins manage everything. Users ma
 | `/raw/<id>.<ext>` | The original file. Add `?download` to save it. |
 | `/login`, `/admin` | Sign in; statistics, users and password |
 
-- **Private wins.** An image is visible to visitors only if it and every folder above it are public. Hidden items answer 404, as if they did not exist. New items are private by default.
+- **Private wins.** An image is visible to visitors only if it and every folder above it are public. Hidden items answer 404, as if they did not exist. New folders and uploads are set to public unless you choose otherwise.
+- **Several images at once:** click **Select** above the images, then pick them. Shift-click picks a range.
 - **IDs** are 10 random letters and digits, so links never reveal folders and survive renames and moves.
 - **File types:** JPEG, PNG, GIF, WebP and AVIF, 50 MB each at most. SVG is refused because it can contain scripts.
 - **Color scheme:** green or purple, picked in the header and remembered per browser.

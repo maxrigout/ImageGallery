@@ -187,6 +187,22 @@ export async function requireManagedImage(user: User, id: string): Promise<Image
   return found.row;
 }
 
+/** Loads several images to change together. If any is missing or not theirs, nothing is changed. */
+export async function requireManagedImages(user: User, value: unknown): Promise<{ id: string; storage_id: string }[]> {
+  if (!Array.isArray(value) || !value.length || !value.every((id) => typeof id === 'string')) {
+    throw new HttpError(400, 'Select at least one image');
+  }
+  const ids = [...new Set<string>(value)];
+  if (ids.length > 5000) throw new HttpError(400, 'Select 5000 images at most');
+  const { results } = await env.DB.prepare(
+    'SELECT id, storage_id, owner_id FROM images WHERE id IN (SELECT value FROM json_each(?))',
+  ).bind(JSON.stringify(ids)).all<{ id: string; storage_id: string; owner_id: string }>();
+  if (results.length !== ids.length || !results.every((row) => canManage(user, row.owner_id))) {
+    throw new HttpError(404, 'Some of these images no longer exist or are not yours. Reload the page and try again.');
+  }
+  return results;
+}
+
 export async function requireManagedFolder(user: User, id: string): Promise<FolderRow> {
   const row = await env.DB.prepare('SELECT id, owner_id, parent_id, name, visibility FROM folders WHERE id = ?').bind(id).first<FolderRow>();
   // Same answer for missing and foreign folders, so private ids cannot be probed.

@@ -2,7 +2,7 @@ import { formatBytes } from '../lib/format';
 import type { FolderInfo, ImageInfo, ImagePage } from '../lib/types';
 import { api, el, field, formDialog, select, toast } from './ui';
 import { ACCEPT, uploadAll } from './upload';
-import { downloadFolder } from './zip';
+import { downloadFolder, downloadZipOf } from './zip';
 
 interface State {
   signedIn: boolean;
@@ -18,6 +18,11 @@ const folderPath = (id: string | null) => state.folders.find((f) => f.id === id)
 
 let { images, nextCursor, total } = state.page;
 let query = '';
+
+// Selection mode: clicking a card picks it instead of opening it.
+let selecting = false;
+const selected = new Set<string>();
+let lastPicked: string | null = null;
 
 const VISIBILITY: [string, string][] = [
   ['private', 'Private: hidden from visitors'],
@@ -36,6 +41,7 @@ function card(image: ImageInfo) {
   const link = el(
     'a',
     { className: 'card', href: `/i/${image.id}` },
+    el('span', { className: 'check', textContent: '✓', ariaHidden: 'true' }),
     el('div', { className: 'thumb' }, el('img', { src: `/thumb/${image.id}`, alt: '', loading: 'lazy', decoding: 'async' })),
     el('div', { className: 'caption', textContent: image.name, title: image.name }),
     el('div', {
@@ -43,14 +49,71 @@ function card(image: ImageInfo) {
       textContent: `${state.signedIn && !image.isPublic ? '🔒 ' : ''}${folderPath(image.folderId) ?? 'No folder'}`,
     }),
   );
+  link.dataset.id = image.id;
   link.onclick = (event) => {
+    if (selecting) {
+      event.preventDefault();
+      pick(image, event.shiftKey);
+      return;
+    }
     // Let the browser handle "open in new tab" clicks.
     if (event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     openLightbox(images.indexOf(image));
   };
+  link.onkeydown = (event) => {
+    if (selecting && event.key === ' ') {
+      event.preventDefault();
+      pick(image, event.shiftKey);
+    }
+  };
   return link;
 }
+
+function pick(image: ImageInfo, range: boolean) {
+  const from = range ? images.findIndex((other) => other.id === lastPicked) : -1;
+  if (from >= 0) {
+    const to = images.indexOf(image);
+    for (const other of images.slice(Math.min(from, to), Math.max(from, to) + 1)) selected.add(other.id);
+  } else if (!selected.delete(image.id)) {
+    selected.add(image.id);
+  }
+  lastPicked = image.id;
+  renderSelection();
+}
+
+function setSelecting(on: boolean) {
+  selecting = on;
+  selected.clear();
+  lastPicked = null;
+  renderSelection();
+}
+
+function renderSelection() {
+  $('grid').classList.toggle('selecting', selecting);
+  for (const node of document.querySelectorAll<HTMLElement>('.card')) {
+    const on = selected.has(node.dataset.id!);
+    node.classList.toggle('selected', on);
+    if (selecting) {
+      node.role = 'checkbox';
+      node.ariaChecked = String(on);
+    } else {
+      node.removeAttribute('role');
+      node.removeAttribute('aria-checked');
+    }
+  }
+  const chosen = selectedImages();
+  $('select-start').hidden = selecting || !images.length;
+  $('select-tools').hidden = !selecting;
+  $('select-count').textContent = `${chosen.length} selected`;
+  $<HTMLButtonElement>('select-download').disabled = !chosen.length;
+  for (const id of ['select-edit', 'select-delete']) {
+    const button = $<HTMLButtonElement>(id);
+    if (button) button.disabled = !chosen.length || !chosen.every((image) => image.canManage);
+  }
+}
+
+const selectedImages = () => images.filter((image) => selected.has(image.id));
 
 function render() {
   $('grid').replaceChildren(...images.map(card));
@@ -63,6 +126,10 @@ function render() {
     : state.signedIn
       ? 'No images yet. Click Upload or drop files anywhere on this page.'
       : 'No public images yet.';
+  // Forget images that are no longer listed, so an action never touches something out of sight.
+  const listed = new Set(images.map((image) => image.id));
+  for (const id of selected) if (!listed.has(id)) selected.delete(id);
+  renderSelection();
 }
 
 let request = 0;
@@ -211,6 +278,61 @@ $('delete-image').onclick = () => {
   });
 };
 
+// ---- Several images at once ----
+
+$('select-start').onclick = () => setSelecting(true);
+$('select-done').onclick = () => setSelecting(false);
+$('select-all').onclick = () => {
+  for (const image of images) selected.add(image.id);
+  renderSelection();
+};
+addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && selecting && !document.querySelector('dialog[open]')) setSelecting(false);
+});
+
+const countOf = (n: number) => `${n} image${n === 1 ? '' : 's'}`;
+
+$('select-download').onclick = async () => {
+  const button = $<HTMLButtonElement>('select-download');
+  const files = selectedImages().map((image) => ({ ...image, url: rawUrl(image), dir: [] }));
+  button.disabled = true;
+  await downloadZipOf(folder?.name ?? 'images', files);
+  renderSelection();
+};
+
+$('select-edit')?.addEventListener('click', () => {
+  const chosen = selectedImages();
+  const keep: [string, string] = ['keep', 'Leave as is'];
+  formDialog({
+    title: `Edit ${countOf(chosen.length)}`,
+    submit: 'Save',
+    body: [
+      field('Folder', select('folderId', [keep, ...folderOptions()], 'keep')),
+      field('Visibility', select('visibility', [keep, ...VISIBILITY], 'keep')),
+    ],
+    action: async (data) => {
+      const changes = Object.fromEntries([...data].filter(([, value]) => value !== 'keep'));
+      if (!Object.keys(changes).length) throw new Error('Choose a folder or visibility to change');
+      await api('/api/images', 'PATCH', { ids: chosen.map((image) => image.id), ...changes });
+      location.reload();
+    },
+  });
+});
+
+$('select-delete')?.addEventListener('click', () => {
+  const chosen = selectedImages();
+  formDialog({
+    title: `Delete ${countOf(chosen.length)}`,
+    submit: 'Delete',
+    danger: true,
+    body: [el('p', { textContent: `Delete ${countOf(chosen.length)}? This cannot be undone.` })],
+    action: async () => {
+      await api('/api/images', 'DELETE', { ids: chosen.map((image) => image.id) });
+      location.reload();
+    },
+  });
+});
+
 // ---- Folders ----
 
 $('download-folder')?.addEventListener('click', async (event) => {
@@ -227,7 +349,7 @@ $('new-folder')?.addEventListener('click', () => {
     body: [
       field('Name', el('input', { name: 'name', required: true, maxLength: 200 })),
       field('Inside', select('parentId', folderOptions(), defaultFolder())),
-      field('Visibility', select('visibility', VISIBILITY, 'private')),
+      field('Visibility', select('visibility', VISIBILITY, 'public')),
     ],
     action: async (data) => {
       const { id } = await api<{ id: string }>('/api/folders', 'POST', Object.fromEntries(data));
@@ -280,7 +402,7 @@ function openUpload(files?: FileList) {
     body: [
       field('Images (50 MB each at most)', input),
       field('Folder', select('folder', folderOptions(), defaultFolder())),
-      field('Visibility', select('visibility', VISIBILITY, 'private')),
+      field('Visibility', select('visibility', VISIBILITY, 'public')),
     ],
     action: async (data) => {
       const chosen = [...input.files!];

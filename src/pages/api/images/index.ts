@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
-import { deleteFiles, listFolders, listImages, originalKey, requireManagedFolder } from '../../../lib/gallery';
-import { HttpError, json, parseFolderId, parseName, parseVisibility, requireUser, route } from '../../../lib/http';
+import { deleteFiles, listFolders, listImages, originalKey, requireManagedFolder, requireManagedImages } from '../../../lib/gallery';
+import { HttpError, json, parseFolderId, parseName, parseVisibility, readJson, requireUser, route } from '../../../lib/http';
 import { shortId } from '../../../lib/id';
 import { MAX_UPLOAD_BYTES, sniffImage } from '../../../lib/images';
 
@@ -11,6 +11,38 @@ export const GET = route(async ({ locals, url }) => {
     search: url.searchParams.get('q') ?? '',
     cursor: url.searchParams.get('cursor'),
   }));
+});
+
+/** Moves several images or changes their visibility. */
+export const PATCH = route(async (ctx) => {
+  const user = requireUser(ctx);
+  const body = await readJson(ctx.request);
+  const images = await requireManagedImages(user, body.ids);
+  const sets: string[] = [];
+  const values: (string | null)[] = [];
+  if ('visibility' in body) {
+    sets.push('visibility = ?');
+    values.push(parseVisibility(body.visibility));
+  }
+  if ('folderId' in body) {
+    const folderId = parseFolderId(body.folderId);
+    if (folderId) await requireManagedFolder(user, folderId);
+    sets.push('folder_id = ?');
+    values.push(folderId);
+  }
+  if (!sets.length) throw new HttpError(400, 'Nothing to change');
+  await env.DB.prepare(`UPDATE images SET ${sets.join(', ')} WHERE id IN (SELECT value FROM json_each(?))`)
+    .bind(...values, JSON.stringify(images.map((image) => image.id))).run();
+  return json({ ok: true });
+});
+
+export const DELETE = route(async (ctx) => {
+  const user = requireUser(ctx);
+  const images = await requireManagedImages(user, (await readJson(ctx.request)).ids);
+  await env.DB.prepare('DELETE FROM images WHERE id IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(images.map((image) => image.id))).run();
+  await deleteFiles(images.map((image) => image.storage_id));
+  return json({ ok: true });
 });
 
 const parseSize = (value: string | null) => {

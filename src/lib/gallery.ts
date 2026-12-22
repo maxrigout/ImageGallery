@@ -35,18 +35,8 @@ export interface ImageRow {
 export const canManage = (user: User | null, ownerId: string) =>
   !!user && (user.role === 'admin' || user.id === ownerId);
 
-/** SQL condition (on images `i`) for what the viewer may see, given the public folder ids. */
-function visibleWhere(user: User | null, publicFolderIds: string[]): { sql: string; params: unknown[] } {
-  if (user?.role === 'admin') return { sql: '1', params: [] };
-  // json_each keeps this to one bound parameter; D1 allows only 100 per query.
-  const isPublic = `(i.visibility = 'public' AND (i.folder_id IS NULL OR i.folder_id IN (SELECT value FROM json_each(?))))`;
-  const params: unknown[] = [JSON.stringify(publicFolderIds)];
-  if (!user) return { sql: isPublic, params };
-  return { sql: `(${isPublic} OR i.owner_id = ?)`, params: [...params, user.id] };
-}
-
-/** Folders the viewer may see, in tree order (parents before children, siblings by name). */
-export async function listFolders(user: User | null): Promise<FolderInfo[]> {
+/** The user's own folders, in tree order (parents before children, siblings by name). */
+export async function listFolders(user: User): Promise<FolderInfo[]> {
   const { results: rows } = await env.DB.prepare('SELECT id, owner_id, parent_id, name, visibility FROM folders').all<FolderRow>();
   const byId = new Map(rows.map((row) => [row.id, row]));
 
@@ -57,17 +47,16 @@ export async function listFolders(user: User | null): Promise<FolderInfo[]> {
     if (at?.visibility === 'public') publicIds.add(row.id);
   }
 
-  const visible = rows.filter((row) => publicIds.has(row.id) || canManage(user, row.owner_id));
-  const visibleIds = new Set(visible.map((row) => row.id));
+  const own = rows.filter((row) => row.owner_id === user.id);
+  const ownIds = new Set(own.map((row) => row.id));
 
-  const where = visibleWhere(user, [...publicIds]);
   const counts = await env.DB.prepare(
-    `SELECT i.folder_id AS id, count(*) AS n FROM images i WHERE i.folder_id IS NOT NULL AND ${where.sql} GROUP BY i.folder_id`,
-  ).bind(...where.params).all<{ id: string; n: number }>();
+    'SELECT folder_id AS id, count(*) AS n FROM images WHERE folder_id IS NOT NULL AND owner_id = ? GROUP BY folder_id',
+  ).bind(user.id).all<{ id: string; n: number }>();
   const direct = new Map(counts.results.map((row) => [row.id, row.n]));
 
-  // A folder whose parent is hidden from the viewer is shown at the top level.
-  const children = Map.groupBy(visible, (row) => (row.parent_id && visibleIds.has(row.parent_id) ? row.parent_id : null));
+  // A folder inside someone else's folder is shown at the top level.
+  const children = Map.groupBy(own, (row) => (row.parent_id && ownIds.has(row.parent_id) ? row.parent_id : null));
   const out: FolderInfo[] = [];
   const walk = (parentId: string | null, prefix: string, depth: number): number => {
     let sum = 0;
@@ -94,7 +83,7 @@ export async function listFolders(user: User | null): Promise<FolderInfo[]> {
   return out;
 }
 
-/** A folder's own id plus those of every visible folder beneath it. */
+/** A folder's own id plus those of every listed folder beneath it. */
 export function subtreeIds(folders: FolderInfo[], rootId: string): string[] {
   const ids = new Set([rootId]);
   // Works in one pass because parents come before their children.
@@ -131,11 +120,10 @@ interface Where {
   params: unknown[];
 }
 
-/** SQL condition (on images `i`) for a query. A folder includes the images of its subfolders. */
-function queryWhere(user: User | null, folders: FolderInfo[], query: ImageQuery): Where {
-  const where = visibleWhere(user, folders.filter((f) => f.isPublic).map((f) => f.id));
-  let sql = where.sql;
-  const params = [...where.params];
+/** SQL condition (on images `i`) for a query on the user's own images. A folder includes the images of its subfolders. */
+function queryWhere(user: User, folders: FolderInfo[], query: ImageQuery): Where {
+  let sql = 'i.owner_id = ?';
+  const params: unknown[] = [user.id];
 
   if (query.folderId) {
     if (!folders.some((f) => f.id === query.folderId)) throw new HttpError(404, 'Folder not found');
@@ -220,7 +208,7 @@ async function sortedImages(where: Where, sort: Sort, cursor: string | null | un
   return { rows, nextCursor: more && last ? makeCursor(keyOf(last), last.id) : null };
 }
 
-export async function listImages(user: User | null, folders: FolderInfo[], query: ImageQuery): Promise<ImagePage> {
+export async function listImages(user: User, folders: FolderInfo[], query: ImageQuery): Promise<ImagePage> {
   const where = queryWhere(user, folders, query);
   const total = await env.DB.prepare(`SELECT count(*) AS n FROM images i WHERE ${where.sql}`).bind(...where.params).first<number>('n');
   const sort = query.sort ?? defaultSort(!!query.folderId);

@@ -79,7 +79,7 @@ const sum = (key: 'images' | 'folders' | 'bytes') => users.reduce((n, u) => n + 
     document.querySelector('#logout')!.addEventListener('click', async () => {
       try {
         await api('/api/logout', 'POST');
-        location.href = '/';
+        location.href = '/login';
       } catch (error) {
         toast((error as Error).message, 'error');
       }

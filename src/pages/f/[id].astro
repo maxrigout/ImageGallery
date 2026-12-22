@@ -2,8 +2,11 @@
 import Gallery from '../../layouts/Gallery.astro';
 import { listFolders } from '../../lib/gallery';
 
-const folders = await listFolders(Astro.locals.user);
+const { user } = Astro.locals;
+// The same answer for every folder, so visitors cannot find out which ones exist.
+if (!user) return Astro.redirect('/login');
+const folders = await listFolders(user);
 const folder = folders.find((f) => f.id === Astro.params.id);
 if (!folder) return Astro.rewrite('/404');
 ---
-<Gallery folders={folders} folder={folder} />
+<Gallery user={user} folders={folders} folder={folder} />

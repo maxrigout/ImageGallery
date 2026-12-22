@@ -59,22 +59,23 @@ Sign-up is disabled. `npm run user` creates an account, or resets the password a
 npm run user -- <username> [--role admin|user] [--remote]
 ```
 
-The role is `admin` unless you say otherwise. Admins manage everything. Users manage only their own images and folders.
+The role is `admin` unless you say otherwise. Everyone sees only their own images and folders in the gallery, admins too. Admins can also open and change any image if they have its address, and see statistics for all users.
 
 ## How it works
 
 | URL | What it is |
 | --- | --- |
-| `/` | The gallery. Management buttons appear once you sign in. |
-| `/f/<id>` | One folder, including its subfolders |
+| `/` | Your gallery. Visitors are sent to the sign-in page. |
+| `/f/<id>` | One of your folders, including its subfolders. Visitors are sent to the sign-in page. |
 | `/i/<id>` | Page for one image, for sharing |
 | `/raw/<id>.<ext>` | The original file, for embedding in other sites. **Copy link** copies this address. Add `?download` to save it. |
 | `/login`, `/admin` | Sign in; statistics, users and password |
 
-- **Private wins.** An image is visible to visitors only if it and every folder above it are public. Hidden items answer 404, as if they did not exist. New folders and uploads are set to public unless you choose otherwise.
+- **Visitors** cannot browse. They can open a public image if they have its address, at `/i/`, `/raw/` or `/thumb/`.
+- **Private wins.** An image is public only if it and every folder above it are public. Hidden items answer 404, as if they did not exist. New folders and uploads are set to public unless you choose otherwise.
 - **Several images at once:** click **Select** above the images, then pick them. Shift-click picks a range.
 - **Moving images:** drag an image onto a folder in the sidebar. Dragging a selected image moves the whole selection.
-- **Sorting:** pick a sort order above the images; it only changes your own view. Folders open in their custom order, which all visitors see. To change it, drag images to a new place, or click **Save as custom order** while another sort is active. New uploads come first.
+- **Sorting:** pick a sort order above the images; it only changes what you see now. Folders open in their custom order, which you set yourself. To change it, drag images to a new place, or click **Save as custom order** while another sort is active. New uploads come first.
 - **Editing pictures:** open an image and click **Edit picture** to crop it, resize it or save it as JPG, PNG or WebP. The result is a new image; the original is kept.
 - **IDs** are 10 random letters and digits, so links never reveal folders and survive renames and moves.
 - **File types:** JPEG, PNG, GIF, WebP and AVIF, 50 MB each at most. SVG is refused because it can contain scripts.

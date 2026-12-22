@@ -3,7 +3,7 @@ import { listFolders, requireManagedFolder } from '../../../lib/gallery';
 import { HttpError, json, parseFolderId, parseName, parseVisibility, readJson, requireUser, route } from '../../../lib/http';
 import { shortId } from '../../../lib/id';
 
-export const GET = route(async ({ locals }) => json(await listFolders(locals.user)));
+export const GET = route(async (ctx) => json(await listFolders(requireUser(ctx))));
 
 export const POST = route(async (ctx) => {
   const user = requireUser(ctx);

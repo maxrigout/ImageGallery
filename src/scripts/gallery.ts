@@ -1,4 +1,5 @@
 import { formatBytes } from '../lib/format';
+import { defaultSort, type Sort } from '../lib/sort';
 import type { FolderInfo, ImageInfo, ImagePage } from '../lib/types';
 import { openEditor } from './editor';
 import { api, el, field, formDialog, select, toast } from './ui';
@@ -9,6 +10,7 @@ interface State {
   signedIn: boolean;
   folders: FolderInfo[];
   folderId: string | null;
+  sort: Sort;
   page: ImagePage;
 }
 
@@ -19,6 +21,7 @@ const folderPath = (id: string | null) => state.folders.find((f) => f.id === id)
 
 let { images, nextCursor, total } = state.page;
 let query = '';
+let { sort } = state;
 
 // Selection mode: clicking a card picks it instead of opening it.
 let selecting = false;
@@ -127,6 +130,8 @@ function render() {
   $('count').textContent = String(total);
   $('load-more').hidden = !nextCursor;
   $('pager-status').textContent = total ? `Showing ${images.length} of ${total}` : '';
+  $('sort-tools').hidden = !total;
+  if ($('save-order')) $('save-order').hidden = sort === 'custom';
   $('empty').hidden = total > 0;
   $('empty').textContent = query
     ? 'No images match your filter.'
@@ -142,7 +147,7 @@ function render() {
 let request = 0;
 async function load(cursor: string | null) {
   const current = ++request;
-  const params = new URLSearchParams({ q: query });
+  const params = new URLSearchParams({ q: query, sort });
   if (state.folderId) params.set('folder', state.folderId);
   if (cursor) params.set('cursor', cursor);
   try {
@@ -166,6 +171,39 @@ $<HTMLInputElement>('filter').oninput = (event) => {
     load(null);
   }, 250);
 };
+
+// The Workers types clash with HTMLSelectElement, so $<HTMLSelectElement> does not compile.
+const sortSelect = $('sort') as unknown as HTMLSelectElement;
+
+/** Changes how this viewer sees the images. The choice is kept in the address, so a reload keeps it. */
+function setSort(value: Sort) {
+  sort = value;
+  sortSelect.value = value;
+  const url = new URL(location.href);
+  if (value === defaultSort(!!folder)) url.searchParams.delete('sort');
+  else url.searchParams.set('sort', value);
+  history.replaceState(null, '', url);
+  return load(null);
+}
+
+sortSelect.onchange = () => setSort(sortSelect.value as Sort);
+
+$('save-order')?.addEventListener('click', () => {
+  formDialog({
+    title: 'Save as custom order',
+    submit: 'Save order',
+    body: [
+      el('p', {
+        textContent: `Everyone who opens "${folder!.name}" will see its images in this order. It replaces the current custom order, also for images in subfolders.`,
+      }),
+    ],
+    action: async () => {
+      await api(`/api/folders/${folder!.id}/order`, 'PUT', { sort });
+      await setSort('custom');
+      toast('Custom order saved. Drag images to fine-tune it.', 'success');
+    },
+  });
+});
 
 $('toggle-sidebar').onclick = () => {
   const collapsed = $('layout').classList.toggle('collapsed');
@@ -362,7 +400,7 @@ $('select-delete')?.addEventListener('click', () => {
   });
 });
 
-// ---- Dragging images to a folder in the sidebar ----
+// ---- Dragging images: onto a folder in the sidebar, or next to another image ----
 
 let dragged: ImageInfo[] = [];
 
@@ -379,6 +417,7 @@ function startDrag(image: ImageInfo, event: DragEvent) {
 function endDrag() {
   dragged = [];
   markDrop(null);
+  markPlace(null);
 }
 
 function markDrop(target: HTMLElement | null) {
@@ -391,6 +430,61 @@ function dropTarget(event: DragEvent) {
   const node = (event.target as HTMLElement).closest<HTMLElement>('[data-folder]');
   const target = state.folders.find((f) => f.id === node?.dataset.folder);
   return node && target?.canManage && dragged.some((image) => image.folderId !== target.id) ? { node, target } : null;
+}
+
+interface Place {
+  node: HTMLElement;
+  target: string;
+  side: 'before' | 'after';
+}
+let place: Place | null = null;
+
+function markPlace(next: Place | null) {
+  place?.node.classList.remove('insert-before', 'insert-after');
+  place = next;
+  // Only a custom order can be changed by hand; in other cases a drop explains that.
+  if (place && folder?.canManage && sort === 'custom') place.node.classList.add(`insert-${place.side}`);
+}
+
+/** The gap between images nearest to the pointer. */
+function placeAt(event: DragEvent): Place | null {
+  const over = event.target as HTMLElement;
+  // Between two cards, keep the last answer.
+  if (over.id === 'grid') return place;
+  const node = over.closest<HTMLElement>('.card');
+  if (!node || dragged.some((image) => image.id === node.dataset.id)) return null;
+  const { left, width } = node.getBoundingClientRect();
+  return { node, target: node.dataset.id!, side: event.clientX < left + width / 2 ? 'before' : 'after' };
+}
+
+// Saves run one after another, so quick drags cannot overtake each other.
+let saving = Promise.resolve();
+
+function arrange(moving: ImageInfo[], { target, side }: Place) {
+  if (!folder) {
+    toast('Open a folder to arrange its images. To move an image, drop it on a folder in the sidebar.');
+    return;
+  }
+  if (!folder.canManage) return;
+  if (sort !== 'custom') {
+    toast('To arrange images by hand, set Sort to "Custom order", or save this order as the custom order first.');
+    return;
+  }
+  const ids = moving.map((image) => image.id);
+  const rest = images.filter((image) => !ids.includes(image.id));
+  const at = rest.findIndex((image) => image.id === target) + (side === 'after' ? 1 : 0);
+  images = [...rest.slice(0, at), ...images.filter((image) => ids.includes(image.id)), ...rest.slice(at)];
+  render();
+  const last = images.at(-1)!.id;
+  saving = saving.then(async () => {
+    try {
+      const { cursor } = await api<{ cursor: string | null }>(`/api/folders/${folder.id}/order`, 'PUT', { ids, target, side, last });
+      if (nextCursor && sort === 'custom') nextCursor = cursor;
+    } catch (error) {
+      toast((error as Error).message, 'error');
+      await load(null);
+    }
+  });
 }
 
 /** True when the page being viewed also lists what is in this folder. */
@@ -516,15 +610,18 @@ if (state.signedIn) {
     if (!dragged.length) return;
     const over = dropTarget(event);
     markDrop(over?.node ?? null);
-    event.dataTransfer!.dropEffect = over ? 'move' : 'none';
+    markPlace(over ? null : placeAt(event));
+    event.dataTransfer!.dropEffect = over || place ? 'move' : 'none';
   });
   addEventListener('drop', (event) => {
     event.preventDefault();
     if (dragged.length) {
       const over = dropTarget(event);
       const moving = dragged;
+      const next = place;
       endDrag();
       if (over) moveTo(over.target, moving);
+      else if (next) arrange(moving, next);
       return;
     }
     const files = event.dataTransfer?.files;

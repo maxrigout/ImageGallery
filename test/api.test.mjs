@@ -196,6 +196,57 @@ test('paging returns every image once', async () => {
   assert.deepEqual([...first.images, ...second.images].map((i) => i.id).sort(), ids.sort());
 });
 
+test('images can be sorted, and arranged by hand', async () => {
+  const folderId = await folder(admin, 'sorted', 'public');
+  const names = ['b2.png', 'B10.png', 'a.png', 'c.png'];
+  const ids = {};
+  for (const name of names) ids[name] = await upload(admin, 'public', folderId, name);
+  const order = (extra = '') => guest('GET', `/api/images?folder=${folderId}${extra}`).then(({ data }) => data.images.map((i) => i.name));
+  const arrange = (body, as = admin) => as('PUT', `/api/folders/${folderId}/order`, body);
+  assert.deepEqual(await order('&sort=name'), ['a.png', 'b2.png', 'B10.png', 'c.png']);
+  assert.deepEqual(await order('&sort=name-desc'), ['c.png', 'B10.png', 'b2.png', 'a.png']);
+  assert.deepEqual(await order('&sort=oldest'), names);
+  assert.deepEqual(await order(), names.toReversed());
+
+  const move = { ids: [ids['b2.png'], ids['c.png']], target: ids['a.png'], side: 'after' };
+  assert.equal((await arrange(move, guest)).status, 401);
+  assert.equal((await arrange(move, member)).status, 404);
+  assert.equal((await arrange({ ...move, target: ids['c.png'] })).status, 404);
+  assert.equal((await arrange({ ...move, side: 'x' })).status, 400);
+  assert.equal((await arrange({ sort: 'x' })).status, 400);
+  assert.equal((await arrange(move)).status, 200);
+  assert.deepEqual(await order(), ['a.png', 'c.png', 'b2.png', 'B10.png']);
+
+  // Keep splitting the same gap until there is no room left in it.
+  for (let i = 0; i < 40; i++) {
+    const [first, second, third] = await order();
+    assert.equal((await arrange({ ids: [ids[third]], target: ids[first], side: 'after' })).status, 200);
+    assert.deepEqual((await order()).slice(0, 3), [first, third, second]);
+  }
+
+  assert.equal((await arrange({ sort: 'name' })).status, 200);
+  assert.deepEqual(await order(), ['a.png', 'b2.png', 'B10.png', 'c.png']);
+  await upload(admin, 'public', folderId, 'new.png');
+  assert.equal((await order())[0], 'new.png');
+});
+
+test('every sort pages through all images once, also after arranging', async () => {
+  const folderId = await folder(admin, 'pages', 'public');
+  const ids = [];
+  for (let i = 0; i < 5; i++) ids.push(...(await Promise.all(Array.from({ length: 10 }, (_, n) => upload(admin, 'public', folderId, `n${n}.png`)))));
+  const page = (sort, cursor = '') => guest('GET', `/api/images?${new URLSearchParams({ folder: folderId, sort, cursor })}`).then(({ data }) => data);
+  for (const sort of ['custom', 'newest', 'oldest', 'name', 'name-desc', 'largest', 'smallest']) {
+    const first = await page(sort);
+    const second = await page(sort, first.nextCursor);
+    assert.deepEqual([...first.images, ...second.images].map((i) => i.id).sort(), [...ids].sort(), sort);
+  }
+  // The answer's cursor continues after the last image on screen.
+  const shown = (await page('custom')).images.map((i) => i.id);
+  const { data } = await admin('PUT', `/api/folders/${folderId}/order`, { ids: [shown[0]], target: shown[47], side: 'after', last: shown[0] });
+  const rest = (await page('custom', data.cursor)).images.map((i) => i.id);
+  assert.deepEqual([...shown, ...rest].sort(), [...ids].sort());
+});
+
 test('signing out ends the session', async () => {
   const session = client();
   await session('POST', '/api/login', { username: 'test-member', password: PASSWORD });

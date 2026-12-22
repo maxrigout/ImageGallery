@@ -187,8 +187,9 @@ main { min-width: 0; padding: 20px; }
   transition: transform 0.14s, border-color 0.14s, background 0.14s;
 }
 .card:hover { transform: translateY(-2px); border-color: var(--accent); background: var(--hover); }
-.thumb { aspect-ratio: 4 / 3; background: var(--well); }
-.thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* Square tiles show the whole image, whatever its shape; small images are not enlarged. */
+.thumb { aspect-ratio: 1; padding: 8px; background: var(--well); }
+.thumb img { display: block; width: 100%; height: 100%; object-fit: scale-down; }
 .caption, .subcaption { padding: 10px 12px 4px; overflow: hidden; font-size: 0.85rem; text-overflow: ellipsis; white-space: nowrap; }
 .subcaption { padding: 0 12px 10px; color: var(--muted); font-size: 0.75rem; }
 .empty { padding: 60px 0; color: var(--muted); text-align: center; }

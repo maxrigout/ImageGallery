@@ -208,6 +208,7 @@ dialog {
   color: var(--text);
 }
 dialog.small { width: min(92vw, 440px); }
+dialog.medium { width: min(94vw, 720px); }
 dialog::backdrop { background: rgba(0, 0, 0, 0.78); }
 .modal-head {
   display: flex;
@@ -226,6 +227,25 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.78); }
 .dialog-form { display: grid; gap: 14px; padding: 16px; }
 .dialog-form p { margin: 0; overflow-wrap: anywhere; }
 .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* Picture editor */
+.crop-stage { position: relative; justify-self: center; overflow: hidden; background: var(--well); touch-action: none; user-select: none; cursor: crosshair; }
+.crop-stage img { display: block; max-width: 100%; max-height: 46vh; min-width: 0; }
+.crop-box { position: absolute; outline: 1px solid #fff; outline-offset: -1px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.6); cursor: move; }
+.crop-box:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.handle { position: absolute; width: 14px; height: 14px; border: 2px solid #fff; border-radius: 3px; background: var(--accent); }
+.handle.nw, .handle.n, .handle.ne { top: 0; }
+.handle.sw, .handle.s, .handle.se { bottom: 0; }
+.handle.nw, .handle.w, .handle.sw { left: 0; }
+.handle.ne, .handle.e, .handle.se { right: 0; }
+.handle.n, .handle.s { left: calc(50% - 7px); cursor: ns-resize; }
+.handle.e, .handle.w { top: calc(50% - 7px); cursor: ew-resize; }
+.handle.nw, .handle.se { cursor: nwse-resize; }
+.handle.ne, .handle.sw { cursor: nesw-resize; }
+.crop-info { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
+.check-label { display: flex; gap: 8px; align-items: center; }
+.check-label input { width: auto; accent-color: var(--accent); }
 
 /* Toasts */
 .toasts { position: fixed; inset: auto 16px 16px auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible; gap: 8px; max-width: min(380px, calc(100vw - 32px)); }

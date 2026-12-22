@@ -66,6 +66,7 @@ export function formDialog(options: {
   title: string;
   submit: string;
   danger?: boolean;
+  wide?: boolean;
   body: (Node | string)[];
   action: (data: FormData) => Promise<unknown>;
 }) {
@@ -82,7 +83,7 @@ export function formDialog(options: {
       el('button', { type: 'submit', className: options.danger ? 'danger' : 'primary', textContent: options.submit }),
     ),
   );
-  const dialog = el('dialog', { className: 'small', ariaLabel: options.title }, el('div', { className: 'modal-head' }, el('strong', { textContent: options.title })), form);
+  const dialog = el('dialog', { className: options.wide ? 'medium' : 'small', ariaLabel: options.title }, el('div', { className: 'modal-head' }, el('strong', { textContent: options.title })), form);
   cancel.onclick = () => dialog.close();
   dialog.onclose = () => dialog.remove();
   onSubmit(form, async (data) => {

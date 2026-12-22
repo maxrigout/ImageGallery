@@ -226,7 +226,7 @@ lightbox.onkeydown = (event) => {
 $('copy-link').onclick = async () => {
   const image = images[index];
   try {
-    await navigator.clipboard.writeText(`${location.origin}/i/${image.id}`);
+    await navigator.clipboard.writeText(`${location.origin}${rawUrl(image)}`);
     lightbox.close();
     toast(image.isPublic ? 'Link copied' : 'Link copied. The image is private, so visitors cannot open it.', 'success');
   } catch {

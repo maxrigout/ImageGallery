@@ -68,7 +68,7 @@ The role is `admin` unless you say otherwise. Admins manage everything. Users ma
 | `/` | The gallery. Management buttons appear once you sign in. |
 | `/f/<id>` | One folder, including its subfolders |
 | `/i/<id>` | Page for one image, for sharing |
-| `/raw/<id>.<ext>` | The original file. Add `?download` to save it. |
+| `/raw/<id>.<ext>` | The original file, for embedding in other sites. **Copy link** copies this address. Add `?download` to save it. |
 | `/login`, `/admin` | Sign in; statistics, users and password |
 
 - **Private wins.** An image is visible to visitors only if it and every folder above it are public. Hidden items answer 404, as if they did not exist. New folders and uploads are set to public unless you choose otherwise.

@@ -50,6 +50,12 @@ function card(image: ImageInfo) {
     }),
   );
   link.dataset.id = image.id;
+  if (image.canManage) {
+    // Drag the card itself, not the picture inside it.
+    link.querySelector('img')!.draggable = false;
+    link.ondragstart = (event) => startDrag(image, event);
+    link.ondragend = endDrag;
+  }
   link.onclick = (event) => {
     if (selecting) {
       event.preventDefault();
@@ -333,6 +339,69 @@ $('select-delete')?.addEventListener('click', () => {
   });
 });
 
+// ---- Dragging images to a folder in the sidebar ----
+
+let dragged: ImageInfo[] = [];
+
+/** Drags one image, or the whole selection when the image is part of it. */
+function startDrag(image: ImageInfo, event: DragEvent) {
+  dragged = selected.has(image.id) ? selectedImages().filter((other) => other.canManage) : [image];
+  const label = el('div', { className: 'drag-label', textContent: dragged.length === 1 ? image.name : countOf(dragged.length) });
+  document.body.appendChild(label);
+  event.dataTransfer!.setDragImage(label, -12, -12);
+  // The browser takes its picture of the label right after this event.
+  setTimeout(() => label.remove());
+}
+
+function endDrag() {
+  dragged = [];
+  markDrop(null);
+}
+
+function markDrop(target: HTMLElement | null) {
+  for (const node of document.querySelectorAll('.folder.drop')) if (node !== target) node.classList.remove('drop');
+  target?.classList.add('drop');
+}
+
+/** The folder under the pointer, if the dragged images can be moved there. */
+function dropTarget(event: DragEvent) {
+  const node = (event.target as HTMLElement).closest<HTMLElement>('[data-folder]');
+  const target = state.folders.find((f) => f.id === node?.dataset.folder);
+  return node && target?.canManage && dragged.some((image) => image.folderId !== target.id) ? { node, target } : null;
+}
+
+/** True when the page being viewed also lists what is in this folder. */
+function isListedHere(id: string | null): boolean {
+  if (!folder || id === folder.id) return true;
+  const parent = state.folders.find((f) => f.id === id)?.parentId;
+  return !!parent && isListedHere(parent);
+}
+
+async function moveTo(target: FolderInfo, moving: ImageInfo[]) {
+  const ids = new Set(moving.map((image) => image.id));
+  try {
+    await api('/api/images', 'PATCH', { ids: [...ids], folderId: target.id });
+  } catch (error) {
+    toast((error as Error).message, 'error');
+    return;
+  }
+  // Update in place, so the scroll position and loaded pages are kept.
+  images = images.map((image) =>
+    ids.has(image.id) ? { ...image, folderId: target.id, isPublic: target.isPublic && image.visibility === 'public' } : image,
+  );
+  if (!isListedHere(target.id)) {
+    const before = images.length;
+    images = images.filter((image) => !ids.has(image.id));
+    total -= before - images.length;
+  }
+  for (const id of ids) selected.delete(id);
+  render();
+  if (!images.length && nextCursor) load(null);
+  const hidden = !target.isPublic && moving.some((image) => image.isPublic);
+  toast(`Moved ${countOf(ids.size)} to ${target.path}${hidden ? '. That folder is private, so visitors cannot see what is in it.' : ''}`, 'success');
+  refreshCounts().catch(console.error);
+}
+
 // ---- Folders ----
 
 $('download-folder')?.addEventListener('click', async (event) => {
@@ -419,9 +488,22 @@ function openUpload(files?: FileList) {
 
 if (state.signedIn) {
   $('upload').onclick = () => openUpload();
-  addEventListener('dragover', (event) => event.preventDefault());
+  addEventListener('dragover', (event) => {
+    event.preventDefault();
+    if (!dragged.length) return;
+    const over = dropTarget(event);
+    markDrop(over?.node ?? null);
+    event.dataTransfer!.dropEffect = over ? 'move' : 'none';
+  });
   addEventListener('drop', (event) => {
     event.preventDefault();
+    if (dragged.length) {
+      const over = dropTarget(event);
+      const moving = dragged;
+      endDrag();
+      if (over) moveTo(over.target, moving);
+      return;
+    }
     const files = event.dataTransfer?.files;
     if (files?.length && !document.querySelector('dialog[open]')) openUpload(files);
   });

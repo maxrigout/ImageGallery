@@ -146,6 +146,8 @@ main { min-width: 0; padding: 20px; }
 }
 .folder:hover { border-color: var(--accent); background: var(--hover); }
 .folder.active { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.folder.drop { border-color: var(--accent); background: var(--hover); color: var(--text); box-shadow: 0 0 0 2px var(--accent); }
+.drag-label { position: fixed; top: -100px; left: 0; max-width: 260px; padding: 6px 12px; overflow: hidden; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-size: 0.82rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .folder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-count { flex-shrink: 0; font-size: 0.74rem; opacity: 0.85; }
 .folder-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }

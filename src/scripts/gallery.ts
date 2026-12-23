@@ -2,6 +2,7 @@ import { formatBytes } from '../lib/format';
 import { defaultSort, type Sort } from '../lib/sort';
 import type { FolderInfo, ImageInfo, ImagePage } from '../lib/types';
 import { openEditor } from './editor';
+import { enableFolderDrag } from './folder-drag';
 import { api, el, field, formDialog, select, toast } from './ui';
 import { ACCEPT, uploadAll } from './upload';
 import { downloadFolder, downloadZipOf } from './zip';
@@ -624,4 +625,5 @@ addEventListener('drop', (event) => {
   if (files?.length && !document.querySelector('dialog[open]')) openUpload(files);
 });
 
+enableFolderDrag(state);
 render();

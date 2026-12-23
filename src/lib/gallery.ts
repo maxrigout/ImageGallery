@@ -13,6 +13,8 @@ interface FolderRow {
   parent_id: string | null;
   name: string;
   visibility: Visibility;
+  /** Place among its siblings; null until they are arranged by hand. */
+  position?: number | null;
 }
 
 export interface ImageRow {
@@ -35,9 +37,9 @@ export interface ImageRow {
 export const canManage = (user: User | null, ownerId: string) =>
   !!user && (user.role === 'admin' || user.id === ownerId);
 
-/** The user's own folders, in tree order (parents before children, siblings by name). */
+/** The user's own folders, in tree order (parents before children, siblings in their custom order, then by name). */
 export async function listFolders(user: User): Promise<FolderInfo[]> {
-  const { results: rows } = await env.DB.prepare('SELECT id, owner_id, parent_id, name, visibility FROM folders').all<FolderRow>();
+  const { results: rows } = await env.DB.prepare('SELECT * FROM folders').all<FolderRow>();
   const byId = new Map(rows.map((row) => [row.id, row]));
 
   const publicIds = new Set<string>();
@@ -60,7 +62,11 @@ export async function listFolders(user: User): Promise<FolderInfo[]> {
   const out: FolderInfo[] = [];
   const walk = (parentId: string | null, prefix: string, depth: number): number => {
     let sum = 0;
-    const siblings = (children.get(parentId) ?? []).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+    const siblings = (children.get(parentId) ?? []).sort(
+      (a, b) =>
+        (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER) ||
+        a.name.localeCompare(b.name, 'en', { numeric: true }),
+    );
     for (const row of siblings) {
       const info: FolderInfo = {
         id: row.id,
@@ -314,6 +320,29 @@ export async function requireManagedFolder(user: User, id: string): Promise<Fold
   // Same answer for missing and foreign folders, so private ids cannot be probed.
   if (!row || !canManage(user, row.owner_id)) throw new HttpError(404, 'Folder not found');
   return row;
+}
+
+/** Moves a folder before, after or into another one of the user's folders; see the move route. */
+export async function moveFolder(user: User, id: string, change: Record<string, unknown>): Promise<void> {
+  const folders = await listFolders(user);
+  const folder = folders.find((f) => f.id === id);
+  const target = folders.find((f) => f.id === change.target);
+  if (!folder || !target) throw new HttpError(404, 'Folder not found');
+  const { side } = change;
+  if (side !== 'before' && side !== 'after' && side !== 'inside') throw new HttpError(400, 'Side must be before, after or inside');
+  if (subtreeIds(folders, id).includes(target.id)) throw new HttpError(400, 'A folder cannot be moved into itself');
+
+  const parentId = side === 'inside' ? target.id : target.parentId;
+  if (parentId !== folder.parentId) {
+    const { meta } = await env.DB.prepare('UPDATE OR IGNORE folders SET parent_id = ? WHERE id = ?').bind(parentId, id).run();
+    if (!meta.changes) throw new HttpError(409, 'A folder with that name already exists there');
+  }
+  const siblings = folders.filter((f) => f.parentId === parentId && f.id !== id).map((f) => f.id);
+  const at = side === 'inside' ? siblings.length : siblings.indexOf(target.id) + (side === 'after' ? 1 : 0);
+  siblings.splice(at, 0, id);
+  await env.DB.prepare(
+    'UPDATE folders SET position = c.key FROM (SELECT key, value FROM json_each(?)) AS c WHERE folders.id = c.value',
+  ).bind(JSON.stringify(siblings)).run();
 }
 
 export const thumbKey = (storageId: string) => `thumbs/${storageId}`;

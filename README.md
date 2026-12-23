@@ -75,6 +75,7 @@ The role is `admin` unless you say otherwise. Everyone sees only their own image
 - **Private wins.** An image is public only if it and every folder above it are public. Hidden items answer 404, as if they did not exist. New folders and uploads are set to public unless you choose otherwise.
 - **Several images at once:** click **Select** above the images, then pick them. Shift-click picks a range.
 - **Moving images:** drag an image onto a folder in the sidebar. Dragging a selected image moves the whole selection.
+- **Arranging folders:** drag a folder between two others in the sidebar to change the order, or onto a folder to put it inside. New folders come last.
 - **Sorting:** pick a sort order above the images; it only changes what you see now. Folders open in their custom order, which you set yourself. To change it, drag images to a new place, or click **Save as custom order** while another sort is active. New uploads come first.
 - **Editing pictures:** open an image and click **Edit picture** to crop it, resize it or save it as JPG, PNG or WebP. The result is a new image; the original is kept.
 - **IDs** are 10 random letters and digits, so links never reveal folders and survive renames and moves.

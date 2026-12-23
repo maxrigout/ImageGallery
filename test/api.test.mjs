@@ -222,6 +222,45 @@ test('paging returns every image once', async () => {
   assert.deepEqual([...first.images, ...second.images].map((i) => i.id).sort(), ids.sort());
 });
 
+test('folders can be arranged and nested', async () => {
+  const top = await folder(admin, 'arrange', 'private');
+  const ids = {};
+  for (const name of ['a', 'b', 'c']) ids[name] = await folder(admin, name, 'public', top);
+  const { a, b, c } = ids;
+  const inside = async (parent) => (await admin('GET', '/api/folders')).data.filter((f) => f.parentId === parent).map((f) => f.id);
+  const move = (id, target, side, as = admin) => as('PUT', `/api/folders/${id}/move`, { target, side }).then(({ status }) => status);
+  assert.deepEqual(await inside(top), [a, b, c]);
+  assert.equal(await move(c, a, 'before', guest), 401);
+  assert.equal(await move(c, a, 'before', member), 404);
+  assert.equal(await move(c, 'missing000', 'before'), 404);
+  assert.equal(await move(c, a, 'x'), 400);
+  assert.equal(await move(top, a, 'inside'), 400);
+  assert.equal(await move(top, top, 'before'), 400);
+  assert.equal(await move(c, a, 'before'), 200);
+  assert.deepEqual(await inside(top), [c, a, b]);
+  assert.equal(await move(c, a, 'after'), 200);
+  assert.deepEqual(await inside(top), [a, c, b]);
+  const added = await folder(admin, 'aa', 'public', top);
+  assert.deepEqual(await inside(top), [a, c, b, added]);
+
+  assert.equal(await move(b, a, 'inside'), 200);
+  assert.deepEqual([await inside(top), await inside(a)], [[a, c, added], [b]]);
+  assert.equal(await move(a, b, 'inside'), 400);
+  const twin = await folder(admin, 'b', 'public', top);
+  assert.equal(await move(twin, b, 'before'), 409);
+  assert.deepEqual(await inside(a), [b]);
+  await admin('DELETE', `/api/folders/${twin}`);
+
+  // Leaving a private folder makes public content reachable, and the other way round.
+  const image = await upload(admin, 'public', b);
+  assert.equal((await guest('GET', `/raw/${image}.png`)).status, 404);
+  assert.equal(await move(b, top, 'after'), 200);
+  created.push([admin, b]);
+  assert.equal((await guest('GET', `/raw/${image}.png`)).status, 200);
+  assert.equal(await move(b, top, 'inside'), 200);
+  assert.equal((await guest('GET', `/raw/${image}.png`)).status, 404);
+});
+
 test('images can be sorted, and arranged by hand', async () => {
   const folderId = await folder(admin, 'sorted', 'public');
   const names = ['b2.png', 'B10.png', 'a.png', 'c.png'];
